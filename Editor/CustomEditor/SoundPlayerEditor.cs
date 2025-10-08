@@ -14,15 +14,16 @@ namespace Postive.SimpleSoundManager.Editor.CustomEditor
             
             _heightIndex = 0;
             EditorGUI.BeginProperty(position, label, property);
-            SerializedProperty soundName = property.FindPropertyRelative("_soundName");
+            var soundName = property.FindPropertyRelative("_soundName");
+            var fieldName = property.displayName;
             
             _heightIndex++;
             position.y += 2;
             property.serializedObject.Update();
-            EditorGUI.PropertyField(new Rect(position.x, position.y, position.width, EditorGUIUtility.singleLineHeight), soundName, new GUIContent(ObjectNames.NicifyVariableName(fieldInfo.Name)));
+            EditorGUI.PropertyField(new Rect(position.x, position.y, position.width, EditorGUIUtility.singleLineHeight), soundName, new GUIContent(fieldName));
             property.serializedObject.ApplyModifiedProperties();
             
-            if (!Application.isPlaying) {
+            if (!EditorApplication.isPlayingOrWillChangePlaymode) {
                 EditorGUI.EndProperty();
                 return;
             }
