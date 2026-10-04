@@ -10,6 +10,9 @@ namespace Postive.SimpleSoundAssetManager.Tests
         private static readonly SuppressFade FadeB = new SuppressFade(0.1f, 0.9f, FadeCurveType.Linear, null);
         private readonly List<SuppressChange<string>> _changes = new List<SuppressChange<string>>();
 
+        [SetUp]
+        public void SetUp() => _changes.Clear();
+
         private static SuppressTarget<string>[] Bgm(float gain) => new[] { new SuppressTarget<string>("bgm", gain) };
 
         [Test]
