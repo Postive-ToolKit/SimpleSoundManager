@@ -3,11 +3,25 @@ using Postive.SimpleSoundAssetManager.Runtime;
 using Postive.SimpleSoundAssetManager.Runtime.Data;
 using Postive.SimpleSoundAssetManager.Runtime.Effects;
 using Postive.SimpleSoundAssetManager.Runtime.Mixing;
+using Postive.SimpleSoundAssetManager.Runtime.Persistence;
 using UnityEditor;
 using UnityEngine;
 
 namespace Postive.SimpleSoundAssetManager.Tests
 {
+    internal sealed class MemoryStore : ISoundSettingsStore
+    {
+        public readonly Dictionary<string, float> Volumes = new Dictionary<string, float>();
+        public readonly Dictionary<string, bool> Mutes = new Dictionary<string, bool>();
+        public int FlushCount;
+
+        public bool TryLoadVolume(string channelId, out float volume) => Volumes.TryGetValue(channelId, out volume);
+        public bool TryLoadMuted(string channelId, out bool muted) => Mutes.TryGetValue(channelId, out muted);
+        public void SaveVolume(string channelId, float volume) => Volumes[channelId] = volume;
+        public void SaveMuted(string channelId, bool muted) => Mutes[channelId] = muted;
+        public void Flush() => FlushCount++;
+    }
+
     internal sealed class TestLibrary : ISoundLibrary
     {
         private readonly Dictionary<string, SoundData> _sounds = new Dictionary<string, SoundData>();
