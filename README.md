@@ -119,6 +119,91 @@ public class TestComponent : MonoBehaviour
 
 You can pass a `Vector3` or `Transform` to specify the playback position.
 
+
+### v2 usage
+
+Assign a `SoundChannel` to each sound in SoundDB. An exclusive channel, such as BGM, cross-fades automatically. The keys below are selected with `[SoundSelector]`; the ambience sounds use a non-exclusive channel.
+
+```csharp
+using System;
+using Postive.SimpleSoundAssetManager.Runtime;
+using Postive.SimpleSoundAssetManager.Runtime.Attributes;
+using Postive.SimpleSoundAssetManager.Runtime.Data;
+using Postive.SimpleSoundAssetManager.Runtime.Effects;
+using Postive.SimpleSoundAssetManager.Runtime.Mixing;
+using Postive.SimpleSoundAssetManager.Runtime.Playback;
+using UnityEngine;
+
+public sealed class V2SoundExample : MonoBehaviour
+{
+    [SerializeField] private SoundChannel _bgmChannel;
+    [SerializeField] private SuppressPreset _popupPreset;
+    [SoundSelector] [SerializeField] private string _lobbyBgm;
+    [SoundSelector] [SerializeField] private string _bossBgm;
+    [SoundSelector] [SerializeField] private string _rain;
+    [SoundSelector] [SerializeField] private string _storm;
+
+    private SoundHandle _ambience;
+    private IDisposable _suppression;
+    private IDisposable _systemMute;
+
+    public void StartLobbyMusic() => SoundManager.Play(_lobbyBgm);
+
+    public void StartBossMusic() => SoundManager.Play(_bossBgm, new PlayParams
+    {
+        CrossFade = new CrossFadeOptions { Duration = 0.3f, Curve = FadeCurveType.EqualPower }
+    });
+
+    public void StopMusic() => SoundManager.StopChannel(_bgmChannel, 1f);
+
+    public void StartRain() => _ambience = SoundManager.Play(_rain);
+
+    public void StartStorm() => _ambience = _ambience.CrossFadeTo(_storm,
+        new CrossFadeOptions { Duration = 2f, Curve = FadeCurveType.EqualPower });
+
+    public void OpenPopup() => _suppression = SoundManager.Suppress(_popupPreset);
+
+    public void ClosePopup()
+    {
+        _suppression?.Dispose();
+        _suppression = null;
+    }
+
+    public void SetBgmPreferences(float volume01, bool muted)
+    {
+        SoundManager.SetVolume(_bgmChannel, volume01);
+        SoundManager.SetMuted(_bgmChannel, muted, 0.2f);
+    }
+
+    public void BeginSystemMute() => _systemMute = SoundManager.PushSystemMute(SoundManager.MasterChannel);
+
+    public void EndSystemMute()
+    {
+        _systemMute?.Dispose();
+        _systemMute = null;
+    }
+
+    private void OnDisable()
+    {
+        ClosePopup();
+        EndSystemMute();
+    }
+}
+```
+
+`SoundManager.Suppress` and `PushSystemMute` return disposable handles. Dispose them when the popup closes or the system mute ends. `SoundHandle` controls a pooled voice and becomes invalid after that voice is released.
+
+To add custom processing, create a serializable `SoundEffect` subclass and select it from a sound's **Add Effect** menu. Restore any AudioSource state you change in `Reset`:
+
+```csharp
+[Serializable]
+public sealed class PriorityEffect : SoundEffect
+{
+    public override void Apply(AudioSource source) => source.priority = 200;
+    public override void Reset(AudioSource source) => source.priority = 128;
+}
+```
+
 ## Installation
 Before installing, ensure you’ve already installed [CategorizedDB](https://github.com/Postive-ToolKit/CategorizedDB).
 

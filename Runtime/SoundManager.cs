@@ -1,138 +1,122 @@
-﻿using System.Collections;
-using System.Collections.Generic;
-using Postive.SimpleSoundAssetManager.Runtime;
+using System;
 using Postive.SimpleSoundAssetManager.Runtime.Data;
+using Postive.SimpleSoundAssetManager.Runtime.Persistence;
+using Postive.SimpleSoundAssetManager.Runtime.Playback;
 using UnityEngine;
-using Debug = UnityEngine.Debug;
 
 namespace Postive.SimpleSoundAssetManager.Runtime
 {
+    /// <summary>Hosts the SoundSystem and exposes the static API.</summary>
     public sealed class SoundManager : MonoBehaviour
     {
-        public static SoundManager Instance {
-            get {
+        private static SoundManager _instance;
+        private static bool _warnedMissingDatabase;
+
+        public static SoundManager Instance
+        {
+            get
+            {
                 if (_instance) return _instance;
                 _instance = FindFirstObjectByType<SoundManager>();
-                if (_instance) return _instance;
-                var go = new GameObject("SoundManager");
-                _instance = go.AddComponent<SoundManager>();
+                if (!_instance)
+                {
+                    var go = new GameObject("SoundManager");
+                    _instance = go.AddComponent<SoundManager>();
+                }
+                if (_instance.System == null) _instance.Initialize(SoundDB.Instance);
                 return _instance;
             }
         }
-        private static SoundManager _instance = null;
-        [SerializeField] private bool _useDebug = false;
-        private Queue<GameObject> _pooledAudioSources = new Queue<GameObject>();
-        /// <summary>
-        /// Play sound at transform
-        /// </summary>
-        /// <param name="key"> sound key</param>
-        /// <param name="position"> position to play sound at</param>
-        /// <returns>AudioSource of the sound</returns>
-        public static AudioSource PlaySound(string key, Vector3 position = new Vector3()) {
-            var sound = GetSound(key);
-            if (sound == null) {
-                if (Instance._useDebug) Debug.LogError($"Sound with name {key} not found");
-                return null;
-            }
-            if (sound.IsEmpty) {
-                if (Instance._useDebug) {
-                    Debug.LogError($"Sound with name {key} is empty");
-                }
-                return null;
-            }
-            //attach audio source to position and play sound
-            var audioSource = Instance.GetAudioSource();
-            audioSource.transform.parent = null;
-            audioSource.transform.position = position;
-            ApplySoundSettings(audioSource, sound);
-            audioSource.Play();
-            if (Instance._useDebug) {
-                Debug.Log($"Playing sound {key} at {position}");
-            }
-            //remove after sound is played
-            Instance.DisableAudioSource(audioSource.gameObject, sound.Clip.length);
-            return audioSource;
-        }
-        /// <summary>
-        /// Play sound at transform
-        /// </summary>
-        /// <param name="key"> sound key</param>
-        /// <param name="transform"> transform to play sound at</param>
-        /// <returns>AudioSource of the sound</returns>
-        public static AudioSource PlaySound(string key, Transform transform)
+
+        public static bool HasInstance => _instance != null;
+
+        public SoundSystem System { get; private set; }
+
+        public void Initialize(SoundDB db)
         {
-            var sound = GetSound(key);
-            if (sound == null) {
-                if (Instance._useDebug) {
-                    Debug.LogError($"Sound with name {key} not found");
-                }
-                return null;
+            if (db == null)
+            {
+                System?.Dispose();
+                System = null;
+                return;
             }
+            Initialize(db.CreateSettings(), db, new PlayerPrefsSoundSettingsStore());
+        }
 
-            if (sound.IsEmpty) {
-                if (Instance._useDebug) {
-                    Debug.LogError($"Sound with name {key} is empty");
-                }
-                return null;
-            }
-            //attach audio source to transform and play sound
-            var audioSource = Instance.GetAudioSource();
-            audioSource.transform.parent = transform;
-            audioSource.transform.localPosition = Vector3.zero;
-            ApplySoundSettings(audioSource, sound);
-            audioSource.Play();
-            if (Instance._useDebug) {
-                Debug.Log($"Playing sound {key} at {transform.name}");
-            }
-            //remove after sound is played
-            Instance.DisableAudioSource(audioSource.gameObject, sound.Clip.length);
-            return audioSource;
+        public void Initialize(SoundSystemSettings settings, ISoundLibrary library, ISoundSettingsStore store)
+        {
+            System?.Dispose();
+            System = new SoundSystem(settings, library, store, transform);
         }
-        private static SoundData GetSound(string key) {
-            if (key.Equals("NONE")) return null;
-            return SoundDB.Instance.Get(key);
-        }
-        private static void ApplySoundSettings(AudioSource audioSource, SoundData sound) {
-            audioSource.name = $"Audio Clip : {sound.Name}";
-            audioSource.clip = sound.Clip;
-            audioSource.volume = sound.Volume;
-            audioSource.pitch = sound.Pitch;
-            audioSource.spatialBlend = sound.SpacialBlend;
-            audioSource.outputAudioMixerGroup = sound.Mixer;
-            if (sound.SpacialBlend <= 0) return;
-            audioSource.SetCustomCurve(AudioSourceCurveType.CustomRolloff, sound.SpatialSetting.VolumeRolloff);
-            audioSource.SetCustomCurve(AudioSourceCurveType.ReverbZoneMix, sound.SpatialSetting.ReverbZoneMix);
-            audioSource.SetCustomCurve(AudioSourceCurveType.SpatialBlend, sound.SpatialSetting.SpatialBlend);
-            audioSource.SetCustomCurve(AudioSourceCurveType.Spread, sound.SpatialSetting.Spread);
 
-        }
-        private AudioSource GetAudioSource() {
-            if (_pooledAudioSources.Count == 0) {
-                return CreateAudioSource();
+        private void Awake()
+        {
+            if (_instance != null && _instance != this)
+            {
+                Destroy(gameObject);
+                return;
             }
-            GameObject go = _pooledAudioSources.Dequeue();
-            go.SetActive(true);
-            return go.GetComponent<AudioSource>();
+            _instance = this;
+            if (Application.isPlaying) DontDestroyOnLoad(gameObject);
+            if (System == null) Initialize(SoundDB.Instance);
         }
-        private AudioSource CreateAudioSource() {
-            var go = new GameObject();
-            AudioSource audioSource = go.AddComponent<AudioSource>();
-            return audioSource;
+
+        private void Update() => System?.Tick(Time.unscaledDeltaTime, Time.deltaTime);
+
+        private void LateUpdate() => System?.LateTick();
+
+        private void OnApplicationPause(bool paused) => System?.SetApplicationPaused(paused);
+
+        private void OnApplicationQuit() => System?.Flush();
+
+        private void OnDestroy()
+        {
+            if (_instance == this) _instance = null;
+            System?.Dispose();
+            System = null;
         }
-        
-        private void DisableAudioSource(GameObject audioSource, float delay) {
-            StartCoroutine(DisableAudioSourceCoroutine(audioSource, delay));
-        }
-        private IEnumerator DisableAudioSourceCoroutine(GameObject audioSource, float delay) {
-            yield return new WaitForSeconds(delay);
-            audioSource.SetActive(false);
-            _pooledAudioSources.Enqueue(audioSource);
-        }
-        private void OnDestroy() {
-            StopAllCoroutines();
-            foreach (var audioSource in _pooledAudioSources) {
-                Destroy(audioSource);
+
+        private static SoundSystem Current
+        {
+            get
+            {
+                var system = Instance.System;
+                if (system == null && !_warnedMissingDatabase)
+                {
+                    _warnedMissingDatabase = true;
+                    Debug.LogWarning("[SimpleSoundManager] Resources/SoundDB was not found. Sound requests are ignored.");
+                }
+                return system;
             }
         }
+
+        public static SoundChannel MasterChannel => Current?.MasterChannel;
+
+        public static SoundHandle Play(string key, PlayParams parameters = default)
+            => Current?.Play(key, parameters) ?? SoundHandle.None;
+
+        public static void StopChannel(SoundChannel channel, float fadeOut = 0f) => Current?.StopChannel(channel, fadeOut);
+
+        public static void StopAll(float fadeOut = 0f) => Current?.StopAll(fadeOut);
+
+        public static void SetVolume(SoundChannel channel, float volume) => Current?.SetVolume(channel, volume);
+
+        public static float GetVolume(SoundChannel channel) => Current?.GetVolume(channel) ?? 1f;
+
+        public static void SetMuted(SoundChannel channel, bool muted, float fade = 0f) => Current?.SetMuted(channel, muted, fade);
+
+        public static bool IsMuted(SoundChannel channel) => Current?.IsMuted(channel) ?? false;
+
+        public static IDisposable PushSystemMute(SoundChannel channel, float fade = 0f) => Current?.PushSystemMute(channel, fade);
+
+        public static IDisposable Suppress(SuppressPreset preset) => Current?.Suppress(preset);
+
+        /// <summary>v1 API. The returned AudioSource is pooled; do not keep it.</summary>
+        public static AudioSource PlaySound(string key, Vector3 position = new Vector3())
+            => Play(key, new PlayParams { Position = position }).Source;
+
+        /// <summary>v1 API. The returned AudioSource is pooled; do not keep it.</summary>
+        public static AudioSource PlaySound(string key, Transform transform)
+            => Play(key, new PlayParams { Follow = transform }).Source;
     }
 }

@@ -112,6 +112,91 @@ public class TestComponent : MonoBehaviour
 
 `SoundManager.PlaySound` 함수의 경우 Vector3 혹은 Transform을 인자로 받을 수 있습니다. 만약 Vector3를 인자로 받을 경우 해당 위치에서 사운드가 재생되며, Transform을 인자로 받을 경우 해당 Transform의 위치에서 사운드가 재생됩니다.
 
+
+### v2 사용법
+
+SoundDB의 각 사운드에 `SoundChannel`을 지정합니다. BGM처럼 `Exclusive`가 켜진 채널은 새 사운드를 재생할 때 자동으로 크로스페이드합니다. 아래 키는 `[SoundSelector]`로 선택하며, 빗소리와 폭풍 소리는 독점 채널이 아닌 채널을 사용합니다.
+
+```csharp
+using System;
+using Postive.SimpleSoundAssetManager.Runtime;
+using Postive.SimpleSoundAssetManager.Runtime.Attributes;
+using Postive.SimpleSoundAssetManager.Runtime.Data;
+using Postive.SimpleSoundAssetManager.Runtime.Effects;
+using Postive.SimpleSoundAssetManager.Runtime.Mixing;
+using Postive.SimpleSoundAssetManager.Runtime.Playback;
+using UnityEngine;
+
+public sealed class V2SoundExample : MonoBehaviour
+{
+    [SerializeField] private SoundChannel _bgmChannel;
+    [SerializeField] private SuppressPreset _popupPreset;
+    [SoundSelector] [SerializeField] private string _lobbyBgm;
+    [SoundSelector] [SerializeField] private string _bossBgm;
+    [SoundSelector] [SerializeField] private string _rain;
+    [SoundSelector] [SerializeField] private string _storm;
+
+    private SoundHandle _ambience;
+    private IDisposable _suppression;
+    private IDisposable _systemMute;
+
+    public void StartLobbyMusic() => SoundManager.Play(_lobbyBgm);
+
+    public void StartBossMusic() => SoundManager.Play(_bossBgm, new PlayParams
+    {
+        CrossFade = new CrossFadeOptions { Duration = 0.3f, Curve = FadeCurveType.EqualPower }
+    });
+
+    public void StopMusic() => SoundManager.StopChannel(_bgmChannel, 1f);
+
+    public void StartRain() => _ambience = SoundManager.Play(_rain);
+
+    public void StartStorm() => _ambience = _ambience.CrossFadeTo(_storm,
+        new CrossFadeOptions { Duration = 2f, Curve = FadeCurveType.EqualPower });
+
+    public void OpenPopup() => _suppression = SoundManager.Suppress(_popupPreset);
+
+    public void ClosePopup()
+    {
+        _suppression?.Dispose();
+        _suppression = null;
+    }
+
+    public void SetBgmPreferences(float volume01, bool muted)
+    {
+        SoundManager.SetVolume(_bgmChannel, volume01);
+        SoundManager.SetMuted(_bgmChannel, muted, 0.2f);
+    }
+
+    public void BeginSystemMute() => _systemMute = SoundManager.PushSystemMute(SoundManager.MasterChannel);
+
+    public void EndSystemMute()
+    {
+        _systemMute?.Dispose();
+        _systemMute = null;
+    }
+
+    private void OnDisable()
+    {
+        ClosePopup();
+        EndSystemMute();
+    }
+}
+```
+
+`SoundManager.Suppress`와 `PushSystemMute`가 반환하는 핸들은 팝업을 닫거나 시스템 음소거를 끝낼 때 `Dispose()`로 해제합니다. `SoundHandle`은 풀에 있는 음성을 제어하며, 음성이 반환되면 무효가 됩니다.
+
+사용자 지정 효과는 직렬화 가능한 `SoundEffect` 하위 클래스로 만들고 사운드의 **Add Effect** 메뉴에서 선택합니다. 변경한 AudioSource 상태는 `Reset`에서 복원합니다.
+
+```csharp
+[Serializable]
+public sealed class PriorityEffect : SoundEffect
+{
+    public override void Apply(AudioSource source) => source.priority = 200;
+    public override void Reset(AudioSource source) => source.priority = 128;
+}
+```
+
 ## 설치 방법
 패키지를 설치하기 전에 [CategoryzedDB](https://github.com/Postive-ToolKit/CategorizedDB) 패키지를 먼저 설치해야 합니다.
 ### Git URL
