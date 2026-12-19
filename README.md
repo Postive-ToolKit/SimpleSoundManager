@@ -22,6 +22,10 @@ Please install [CategorizedDB](https://github.com/Postive-ToolKit/CategorizedDB)
     - [Deleting SoundData](#deleting-sounddata)
     - [Selecting Sound](#selecting-sound)
     - [Playing Sound](#playing-sound)
+    - [v2 usage](#v2-usage)
+    - [Effects and playback events](#effects-and-playback-events)
+    - [Custom effects](#custom-effects)
+    - [Upgrading](#upgrading)
   - [Installation](#installation)
     - [Using Git URL](#using-git-url)
   - [Conclusion](#conclusion)
@@ -38,7 +42,7 @@ Here’s how to install using the [Unity Package Manager](#using-git-url).
 ### Creating SoundDB
 ![image](https://github.com/user-attachments/assets/f792856b-9d35-4925-a8fa-155a4cab6cf2)
 
-First, create a database to manage sounds. Go to `Assets > Create > Data > SoundDB` to create a SoundDB.
+Use `Assets > Create > Data > SoundDB` to create `Assets/Resources/SoundDB.asset`. The default sound manager loads this database by name.
 
 ### SoundDB Editor
 ![image](https://github.com/user-attachments/assets/e4b94d4b-99ff-4448-9a2a-2ca358d28c2a)
@@ -66,10 +70,8 @@ The `Sound Settings` section below allows you to configure the volume, pitch, an
 - `Mixer`: Select the mixer to adjust the volume of the sound.
 - `Clips`: Choose sound clips to play. If more than one is selected, one is played randomly.
 - `Spatial Blend`: Adjust the blend between 2D and 3D sound. 0 means 2D, and 1 means 3D. Enabling 3D sound activates additional options.
-- `Use Random Volume`: Toggle random volume settings.
-  - `Volume`: Set sound volume or a range for random volume if enabled.
-- `Use Random Pitch`: Toggle random pitch settings.
-  - `Pitch`: Set sound pitch or a range for random pitch if enabled.
+- `Volume` and `Pitch` set the base values for playback.
+- Configure random ranges and start events in the [effects list](#effects-and-playback-events).
 
 #### 2D and 3D Sound
 2D sounds are unaffected by position, while 3D sounds vary with distance. Adjust the `Spatial Blend` to configure the ratio of 2D to 3D sound.
@@ -193,22 +195,61 @@ public sealed class V2SoundExample : MonoBehaviour
 
 `SoundManager.Suppress` and `PushSystemMute` return disposable handles. Dispose them when the popup closes or the system mute ends. `SoundHandle` controls a pooled voice and becomes invalid after that voice is released.
 
-To add custom processing, create a serializable `SoundEffect` subclass and select it from a sound's **Add Effect** menu. Restore any AudioSource state you change in `Reset`:
+### Effects and playback events
+
+Select a sound in SoundDB, then choose **Effects → Add Effect**. The checkbox enables an effect for new plays. Use **Up**, **Down**, and **Remove** to edit the list. Each enabled random effect samples once per play in list order. A loop keeps its values until it restarts.
+
+| Effect | Mode | Example |
+| --- | --- | --- |
+| Random Pitch | Pitch | Base 1 with ±0.20 gives 0.80–1.20 in `AudioSource.pitch` units. |
+| Random Pitch | Semitones | Base 1 with ±12 gives 0.50–2.00, one octave either way. |
+| Random Volume | Relative | Base 0.50 with ±0.20 gives 0.40–0.60. |
+| Random Volume | Decibels | Base 0.50 with ±6 dB gives about 0.25–1.00. |
+
+Each mode remembers its own amount. The preview shows that effect alone at the base value. Stacking effects changes the input to the next one.
+
+Add **Play Event** to a sound to connect a persistent asset listener. For scene objects, bind **On Play** on the `SoundPlayerComponent` that starts playback. C# callers can set `PlayParams.OnPlay` for one request, or subscribe to `SoundManager.Instance.System.Played` for all starts on an initialized system. Unsubscribe when the listener is disabled.
+
+The effects' `OnPlay` hooks run in list order when the source starts after any delay, followed by the request callback and the system event. A cancelled delay, a rejected request, or reuse of an exclusive track produces no new start. Keep the `SoundHandle` for control and check `IsValid` before using its pooled source.
+
+### Custom effects
+
+Create a serializable `SoundEffect` in a runtime assembly with a public parameterless constructor. The optional menu path adds this example under **Add Effect → Game → Impact**.
 
 ```csharp
-[Serializable]
-public sealed class PriorityEffect : SoundEffect
+using System;
+using Postive.SimpleSoundAssetManager.Runtime.Attributes;
+using Postive.SimpleSoundAssetManager.Runtime.Effects;
+using Postive.SimpleSoundAssetManager.Runtime.Playback;
+using UnityEngine;
+
+[Serializable, SoundEffectMenu("Game/Impact")]
+public sealed class ImpactEffect : SoundEffect
 {
-    public override void Apply(AudioSource source) => source.priority = 200;
-    public override void Reset(AudioSource source) => source.priority = 128;
+    [SerializeField, Range(0f, 1f)] private float _gain = 0.8f;
+
+    public override void OnBeforePlay(ref VoiceStartParams start) => start.Volume *= _gain;
+
+    public override void OnPlay(SoundHandle handle)
+    {
+        Debug.Log($"Started {handle.Key} at pitch {handle.Source.pitch}");
+    }
 }
 ```
+
+`OnBeforePlay` changes the parameters for this play. Use `Apply` for source settings and undo them in `Reset` when the source returns to the pool. Resets run in reverse order. Overlapping plays share an effect instance, so keep per-play state off the effect itself.
+
+### Upgrading
+
+Back up your SoundDB assets in source control first. Opening the project in the editor upgrades and saves older databases to data version 3. Version 1 pitch ranges become linear offsets and volume ranges become relative offsets. Version 2.0 variances become semitone and relative effects ahead of existing effects. Restore the backup if you downgrade.
+
+When upgrading from 1.0, replace `UseRandomVolume`, `VolumeRange`, `UseRandomPitch`, and `PitchRange` with the effect list. Use serialized properties for editor changes to volume, pitch, or spatial blend. `SoundPlayer.PlaySound` now returns a `SoundHandle`. The existing `SoundManager.PlaySound` overloads still return a pooled `AudioSource`.
 
 ## Installation
 Before installing, ensure you’ve already installed [CategorizedDB](https://github.com/Postive-ToolKit/CategorizedDB).
 
 ### Using Git URL
-Tested on Unity versions 2019.3.4f1 and above. Use the following URL in Unity Package Manager to install:
+The package declares Unity 2021.3 as its minimum version. Add this Git URL in Unity Package Manager.
 
 `https://github.com/Postive-ToolKit/SimpleSoundManager.git`
 

@@ -52,7 +52,7 @@ namespace Postive.SimpleSoundAssetManager.Tests
         }
 
         public static SoundData Sound(string key, SoundChannel channel = null, float volume = 1f,
-            float volumeVariance = 0f, bool loop = false, int maxInstances = 0, float cooldown = 0f,
+            bool loop = false, int maxInstances = 0, float cooldown = 0f,
             float lengthSeconds = 1f, CrossFadeOptions? overrideCrossFade = null, params SoundEffect[] effects)
         {
             var data = ScriptableObject.CreateInstance<SoundData>();
@@ -65,7 +65,7 @@ namespace Postive.SimpleSoundAssetManager.Tests
                 AudioClip.Create(key, Mathf.Max(1, (int)(44100 * lengthSeconds)), 1, 44100, false);
             so.FindProperty("_channel").objectReferenceValue = channel;
             so.FindProperty("_volume").floatValue = volume;
-            so.FindProperty("_volumeVariance").floatValue = volumeVariance;
+            so.FindProperty("_dataVersion").intValue = SoundDataMigration.CurrentVersion;
             so.FindProperty("_loop").boolValue = loop;
             so.FindProperty("_maxInstances").intValue = maxInstances;
             so.FindProperty("_cooldown").floatValue = cooldown;

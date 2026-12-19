@@ -23,7 +23,7 @@ namespace Postive.SimpleSoundAssetManager.Runtime.Playback
         private readonly Dictionary<SoundChannel, ExclusiveTrack> _tracks = new Dictionary<SoundChannel, ExclusiveTrack>();
         private readonly Dictionary<int, SoundVoice> _voices = new Dictionary<int, SoundVoice>();
         private readonly List<int> _idBuffer = new List<int>();
-        private readonly List<SoundVoice> _tickBuffer = new List<SoundVoice>();
+        private readonly List<SoundHandle> _tickBuffer = new List<SoundHandle>();
         private readonly List<SoundVoice> _stopBuffer = new List<SoundVoice>();
         private readonly List<SuppressChange<SoundChannel>> _changeBuffer = new List<SuppressChange<SoundChannel>>();
         private float _now;
@@ -45,6 +45,9 @@ namespace Postive.SimpleSoundAssetManager.Runtime.Playback
 
         public SoundChannel MasterChannel => _settings.MasterChannel;
         public int ActiveVoiceCount => _pool.Active.Count;
+
+        /// <summary>Fires once at source start, after the sound's OnPlay effects and any start delay.</summary>
+        public event Action<SoundHandle> Played;
 
         public SoundHandle Play(string key, PlayParams parameters = default) => PlayInternal(key, parameters, 0f);
 
@@ -131,16 +134,27 @@ namespace Postive.SimpleSoundAssetManager.Runtime.Playback
             }
 
             _tickBuffer.Clear();
-            _tickBuffer.AddRange(_pool.Active);
-            foreach (var voice in _tickBuffer)
+            // A start callback can stop another voice and immediately reuse its pool slot.
+            for (var i = 0; i < _pool.Active.Count; i++)
+                _tickBuffer.Add(new SoundHandle(this, _pool.Active[i]));
+            foreach (var handle in _tickBuffer)
             {
-                if (voice.State == VoiceState.Idle) continue;
+                var voice = handle.Voice;
+                if (voice == null) continue;
+                var fadeFraction = 1f;
                 if (voice.State == VoiceState.Waiting)
                 {
                     var delta = voice.DelayUsesScaledTime ? scaledDeltaTime : unscaledDeltaTime;
-                    if (voice.AdvanceDelay(delta)) StartSource(voice);
+                    if (voice.AdvanceDelay(delta))
+                    {
+                        // Only the part of this frame after the delay belongs to the fade.
+                        fadeFraction = delta > 0f ? Mathf.Clamp01(-voice.Delay / delta) : 0f;
+                        StartSource(handle);
+                        if (!handle.IsValid) continue;
+                    }
                 }
-                if (voice.State != VoiceState.Waiting) voice.Fade.Tick(unscaledDeltaTime, scaledDeltaTime);
+                if (voice.State != VoiceState.Waiting)
+                    voice.Fade.Tick(unscaledDeltaTime * fadeFraction, scaledDeltaTime * fadeFraction);
                 voice.HandleGain.Tick(unscaledDeltaTime, scaledDeltaTime);
                 if (voice.Exclusive && voice.Channel != null && _tracks.TryGetValue(voice.Channel, out var track))
                 {
@@ -180,6 +194,8 @@ namespace Postive.SimpleSoundAssetManager.Runtime.Playback
             if (_disposed) return;
             _disposed = true;
             Flush();
+            Played = null;
+            StopAll();
             _pool.Dispose();
             _voices.Clear();
             _tracks.Clear();
@@ -218,7 +234,11 @@ namespace Postive.SimpleSoundAssetManager.Runtime.Playback
             var extraDelay = resolved.Mode == CrossFadeMode.OutThenIn ? duration + Mathf.Max(0f, resolved.Gap) : 0f;
             var generation = from.Generation;
             var parameters = new PlayParams { Position = from.Source.transform.position, Follow = from.Follow };
-            var handle = PlayInternal(key, parameters, extraDelay);
+            FadeTween? fadeIn = duration > 0f
+                ? FadeTween.Start(0f, 1f, duration, resolved.Curve, resolved.CustomCurve, resolved.UseScaledTime)
+                : (FadeTween?)null;
+            var handle = PlayInternal(key, parameters, extraDelay, fadeIn);
+            if (!handle.IsValid) return handle;
             var fromAlive = from.Generation == generation && from.State != VoiceState.Idle;
 
             if (duration <= 0f)
@@ -231,16 +251,10 @@ namespace Postive.SimpleSoundAssetManager.Runtime.Playback
                 from.Fade = FadeTween.Start(from.Fade.Value, 0f, duration, resolved.Curve, resolved.CustomCurve, resolved.UseScaledTime);
                 from.MarkFadingOut();
             }
-            var incoming = handle.Voice;
-            if (incoming != null)
-            {
-                incoming.Fade = FadeTween.Start(0f, 1f, duration, resolved.Curve, resolved.CustomCurve, resolved.UseScaledTime);
-                UpdateVoiceGain(incoming);
-            }
             return handle;
         }
 
-        private SoundHandle PlayInternal(string key, PlayParams parameters, float extraDelay)
+        private SoundHandle PlayInternal(string key, PlayParams parameters, float extraDelay, FadeTween? fadeIn = null)
         {
             if (_disposed) return SoundHandle.None;
             var data = _library.Find(key);
@@ -266,15 +280,26 @@ namespace Postive.SimpleSoundAssetManager.Runtime.Playback
             var voice = RentVoice();
             if (voice == null) return SoundHandle.None;
 
-            var start = new VoiceStartParams { Clip = clip };
-            var effects = data.Effects;
-            for (var i = 0; i < effects.Count; i++) effects[i]?.OnBeforePlay(ref start);
-
-            ConfigureSource(voice.Source, data, clip, channel, parameters);
-            for (var i = 0; i < effects.Count; i++) effects[i]?.Apply(voice.Source);
+            var start = new VoiceStartParams { Clip = clip, Pitch = data.BasePitch, Volume = data.BaseVolume };
+            try
+            {
+                voice.PrepareEffects(data.Effects, ref start);
+                if (start.Clip == null)
+                {
+                    _pool.Return(voice);
+                    return SoundHandle.None;
+                }
+                ConfigureSource(voice.Source, data, start, channel, parameters);
+                voice.ApplyEffects();
+            }
+            catch
+            {
+                _pool.Return(voice);
+                throw;
+            }
 
             var volumeScale = Mathf.Max(0f, parameters.VolumeScale ?? 1f);
-            voice.Begin(key, data, channel, exclusive, data.Volume * volumeScale, _now, parameters.Follow);
+            voice.Begin(key, data, channel, exclusive, Mathf.Clamp01(start.Volume) * volumeScale, _now, parameters.Follow);
             _voices[voice.Id] = voice;
 
             var delay = Mathf.Max(0f, start.Delay) + Mathf.Max(0f, extraDelay);
@@ -283,7 +308,7 @@ namespace Postive.SimpleSoundAssetManager.Runtime.Playback
                 if (options.StartTime == CrossFadeStart.SyncPosition && track.Current != null &&
                     _voices.TryGetValue(track.Current.VoiceId, out var previous) && previous.Source.clip != null)
                 {
-                    start.StartTime = ExclusiveTrack.SyncedStartTime(previous.Source.time, clip.length);
+                    start.StartTime = ExclusiveTrack.SyncedStartTime(previous.Source.time, start.Clip.length);
                 }
                 _idBuffer.Clear();
                 delay += track.Start(voice.Id, key, options, _idBuffer);
@@ -297,11 +322,14 @@ namespace Postive.SimpleSoundAssetManager.Runtime.Playback
                 if (victim >= 0 && _voices.TryGetValue(victim, out var victimVoice)) ReleaseVoice(victimVoice);
             }
 
-            if (start.FadeIn > 0f) voice.Fade = FadeTween.Start(0f, 1f, start.FadeIn, start.FadeInCurve);
-            voice.Schedule(delay, start.StartTime, exclusive && options.UseScaledTime);
-            if (delay <= 0f) StartSource(voice);
-            UpdateVoiceGain(voice);
-            return new SoundHandle(this, voice);
+            if (fadeIn.HasValue) voice.Fade = fadeIn.Value;
+            else if (start.FadeIn > 0f) voice.Fade = FadeTween.Start(0f, 1f, start.FadeIn, start.FadeInCurve);
+            voice.Schedule(delay, start.StartTime, fadeIn?.UseScaledTime ?? (exclusive && options.UseScaledTime));
+            voice.OnPlay = parameters.OnPlay;
+            var handle = new SoundHandle(this, voice);
+            if (delay <= 0f) StartSource(handle);
+            else UpdateVoiceGain(voice);
+            return handle;
         }
 
         private SoundVoice RentVoice()
@@ -314,11 +342,11 @@ namespace Postive.SimpleSoundAssetManager.Runtime.Playback
             return _pool.Rent();
         }
 
-        private static void ConfigureSource(AudioSource source, SoundData data, AudioClip clip, SoundChannel channel,
+        private static void ConfigureSource(AudioSource source, SoundData data, in VoiceStartParams start, SoundChannel channel,
             PlayParams parameters)
         {
-            source.clip = clip;
-            source.pitch = data.Pitch;
+            source.clip = start.Clip;
+            source.pitch = Mathf.Clamp(start.Pitch, -3f, 3f);
             source.loop = data.Loop;
             source.outputAudioMixerGroup = data.Mixer != null ? data.Mixer : channel != null ? channel.MixerGroup : null;
             source.spatialBlend = data.SpacialBlend;
@@ -340,13 +368,28 @@ namespace Postive.SimpleSoundAssetManager.Runtime.Playback
             source.gameObject.name = $"Audio Clip : {data.Name}";
         }
 
-        private static void StartSource(SoundVoice voice)
+        private void StartSource(SoundHandle handle)
         {
+            var voice = handle.Voice;
             var source = voice.Source;
             if (voice.PendingStartTime > 0f && source.clip != null)
                 source.time = Mathf.Min(voice.PendingStartTime, Mathf.Max(0f, source.clip.length - 0.01f));
+            UpdateVoiceGain(voice);
             source.Play();
             voice.MarkPlaying();
+            var onPlay = voice.OnPlay;
+            voice.OnPlay = null;
+            for (var i = 0; handle.IsValid && i < voice.ActiveEffects.Count; i++)
+            {
+                try { voice.ActiveEffects[i].OnPlay(handle); }
+                catch (Exception exception) { Debug.LogException(exception); }
+            }
+            if (!handle.IsValid) return;
+            try { onPlay?.Invoke(handle); }
+            catch (Exception exception) { Debug.LogException(exception); }
+            if (!handle.IsValid) return;
+            try { Played?.Invoke(handle); }
+            catch (Exception exception) { Debug.LogException(exception); }
         }
 
         private CrossFadeOptions ResolveCrossFade(SoundData data, SoundChannel channel, CrossFadeOptions? explicitOptions)

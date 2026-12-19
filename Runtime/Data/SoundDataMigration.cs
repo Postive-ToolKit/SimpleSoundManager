@@ -5,7 +5,7 @@ namespace Postive.SimpleSoundAssetManager.Runtime.Data
     /// <summary>Converts v1 absolute random ranges into v2 base value + variance.</summary>
     public static class SoundDataMigration
     {
-        public const int CurrentVersion = 2;
+        public const int CurrentVersion = 3;
 
         public static void VolumeFromV1(bool useRandom, float volume, Vector2 range,
             out float baseVolume, out float variance)

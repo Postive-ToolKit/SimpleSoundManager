@@ -6,7 +6,7 @@ using UnityEngine;
 
 namespace Postive.SimpleSoundAssetManager.Tests
 {
-    public sealed class SoundSystemTests
+    public sealed partial class SoundSystemTests
     {
         private GameObject _root;
         private TestLibrary _library;

@@ -1,6 +1,7 @@
 using NUnit.Framework;
 using Postive.SimpleSoundAssetManager.Runtime;
 using Postive.SimpleSoundAssetManager.Runtime.Components;
+using Postive.SimpleSoundAssetManager.Runtime.Effects;
 using Postive.SimpleSoundAssetManager.Runtime.Playback;
 using UnityEditor;
 using UnityEngine;
@@ -26,6 +27,28 @@ namespace Postive.SimpleSoundAssetManager.Tests
             manager.Initialize(new SoundSystemSettings(null, channels, null, null, 0, 8, false),
                 library, new MemoryStore());
             return manager;
+        }
+
+        [Test]
+        public void Player_OnPlayOnlyReceivesStartsRequestedByThisComponent()
+        {
+            var library = new TestLibrary();
+            library.Add(TestSounds.Sound("hit", effects: new SoundEffect[] { new StartDelayEffect(0.25f) }));
+            var manager = CreateManager(library);
+            _target = new GameObject("Emitter");
+            var player = _target.AddComponent<SoundPlayerComponent>();
+            var starts = 0;
+            player.OnPlay.AddListener(_ => starts++);
+            player.PlaySoundByName("hit");
+            manager.System.Play("hit");
+            Assert.That(starts, Is.Zero);
+            manager.System.Tick(0.25f, 0.25f);
+            Assert.That(starts, Is.EqualTo(1));
+            player.PlaySoundAtTransform();
+            manager.System.StopAll();
+            manager.System.Play("hit");
+            manager.System.Tick(0.25f, 0.25f);
+            Assert.That(starts, Is.EqualTo(1));
         }
 
         [Test]
@@ -76,7 +99,11 @@ namespace Postive.SimpleSoundAssetManager.Tests
             var player = _target.AddComponent<BgmPlayerComponent>();
             Object.DestroyImmediate(_target);
             _target = null;
+#if UNITY_2022_2_OR_NEWER
             Assert.That(Object.FindFirstObjectByType<SoundManager>(), Is.Null);
+#else
+            Assert.That(Object.FindObjectOfType<SoundManager>(), Is.Null);
+#endif
         }
     }
 }

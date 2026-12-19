@@ -17,7 +17,11 @@ namespace Postive.SimpleSoundAssetManager.Runtime
             get
             {
                 if (_instance) return _instance;
+#if UNITY_2022_2_OR_NEWER
                 _instance = FindFirstObjectByType<SoundManager>();
+#else
+                _instance = FindObjectOfType<SoundManager>();
+#endif
                 if (!_instance)
                 {
                     var go = new GameObject("SoundManager");

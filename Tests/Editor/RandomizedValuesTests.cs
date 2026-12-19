@@ -39,5 +39,24 @@ namespace Postive.SimpleSoundAssetManager.Tests
         {
             Assert.That(RandomizedValues.Pitch(2f, 12f, 1f), Is.EqualTo(3f));
         }
+
+        [TestCase(1f, 0f, 0.8f)]
+        [TestCase(1f, 0.5f, 1f)]
+        [TestCase(1f, 1f, 1.2f)]
+        [TestCase(0.5f, 0f, 0.3f)]
+        [TestCase(-2.95f, 0f, -3f)]
+        [TestCase(2.95f, 1f, 3f)]
+        public void LinearPitch_AddsAudioSourceUnits(float pitch, float draw, float expected)
+        {
+            Assert.That(RandomizedValues.LinearPitch(pitch, 0.2f, draw), Is.EqualTo(expected).Within(0.0001f));
+        }
+
+        [TestCase(0f, 0.25f)]
+        [TestCase(0.5f, 0.5f)]
+        [TestCase(1f, 1f)]
+        public void VolumeDecibels_UsesAmplitudeGain(float draw, float expected)
+        {
+            Assert.That(RandomizedValues.VolumeDecibels(0.5f, 6.0206f, draw), Is.EqualTo(expected).Within(0.0001f));
+        }
     }
 }

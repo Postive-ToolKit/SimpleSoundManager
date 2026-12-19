@@ -1,4 +1,6 @@
+using System.Collections.Generic;
 using Postive.SimpleSoundAssetManager.Runtime.Data;
+using Postive.SimpleSoundAssetManager.Runtime.Effects;
 using Postive.SimpleSoundAssetManager.Runtime.Mixing;
 using UnityEngine;
 
@@ -18,6 +20,10 @@ namespace Postive.SimpleSoundAssetManager.Runtime.Playback
         private static int _nextId = 1;
         private Transform _follow;
         private bool _hasFollow;
+        // Keep the effect references used by this play, even if the asset is edited during a delay.
+        internal readonly List<SoundEffect> ActiveEffects = new List<SoundEffect>();
+        internal System.Action<SoundHandle> OnPlay;
+        private int _appliedEffects;
 
         public FadeTween Fade;
         public FadeTween HandleGain;
@@ -49,6 +55,23 @@ namespace Postive.SimpleSoundAssetManager.Runtime.Playback
         public float Delay { get; private set; }
         public float PendingStartTime { get; private set; }
         public bool DelayUsesScaledTime { get; private set; }
+
+        internal void PrepareEffects(IReadOnlyList<SoundEffect> effects, ref VoiceStartParams start)
+        {
+            for (var i = 0; i < effects.Count; i++)
+            {
+                var effect = effects[i];
+                if (effect == null || !effect.Enabled) continue;
+                ActiveEffects.Add(effect);
+                effect.OnBeforePlay(ref start);
+            }
+        }
+
+        internal void ApplyEffects()
+        {
+            while (_appliedEffects < ActiveEffects.Count)
+                ActiveEffects[_appliedEffects++].Apply(Source);
+        }
 
         public void Begin(string key, SoundData data, SoundChannel channel, bool exclusive, float baseVolume,
             float now, Transform follow)
@@ -107,11 +130,14 @@ namespace Postive.SimpleSoundAssetManager.Runtime.Playback
 
         public void Reset(Transform root)
         {
-            if (Data != null)
+            // Unwind in reverse order so stacked effects can restore the previous state.
+            while (_appliedEffects > 0)
             {
-                var effects = Data.Effects;
-                for (var i = 0; i < effects.Count; i++) effects[i]?.Reset(Source);
+                try { ActiveEffects[--_appliedEffects].Reset(Source); }
+                catch (System.Exception exception) { Debug.LogException(exception); }
             }
+            ActiveEffects.Clear();
+            OnPlay = null;
             Source.Stop();
             Source.clip = null;
             Source.volume = 1f;

@@ -22,6 +22,9 @@ namespace Postive.SimpleSoundAssetManager.Runtime.Playback
         public bool IsValid => _voice != null && _voice.Generation == _generation && _voice.State != VoiceState.Idle;
         public bool IsPlaying => IsValid && _voice.State != VoiceState.FadingOut;
         public VoiceState State => IsValid ? _voice.State : VoiceState.Idle;
+        public string Key => IsValid ? _voice.Key : null;
+        public SoundData Data => IsValid ? _voice.Data : null;
+        public SoundChannel Channel => IsValid ? _voice.Channel : null;
         public AudioSource Source => IsValid ? _voice.Source : null;
         internal SoundVoice Voice => IsValid ? _voice : null;
 
